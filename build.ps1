@@ -86,7 +86,7 @@ Write-Host "Icon generated at $icoPath"
 
 # 2. Compile with embedded UAC/OS manifest (/win32manifest) and deterministic PE header
 $csc = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$srcFile = Join-Path $rootDir "src\ContasAPagar.cs"
+$srcFiles = @(Get-ChildItem -Path (Join-Path $rootDir "src") -Filter *.cs | Sort-Object Name | ForEach-Object { $_.FullName })
 $appExe = Join-Path $distDir "ContasAPagar.exe"
 $instaladorExe = Join-Path $distDir "instalador.exe"
 $zipPath = Join-Path $distDir "Instalador-ContasAPagar.zip"
@@ -104,7 +104,7 @@ Write-Host "Compiling ContasAPagar.exe with Windows Application Manifest..."
     /r:System.IO.Compression.dll `
     /r:System.IO.Compression.FileSystem.dll `
     /r:Microsoft.CSharp.dll `
-    $srcFile
+    $srcFiles
 
 if ($LASTEXITCODE -ne 0) {
     throw "Compilation failed with exit code $LASTEXITCODE"
