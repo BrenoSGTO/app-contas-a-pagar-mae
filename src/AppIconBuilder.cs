@@ -9,11 +9,15 @@ namespace ContasAPagar
     // =========================================================================
     public static class AppIconBuilder
     {
+        private static Icon appIcon;
+
+        /// <summary>Ícone único, compartilhado por todas as janelas.</summary>
         public static Icon CreateAppIcon()
         {
+            if (appIcon != null) return appIcon;
             using (Bitmap bmp = CreateIconBitmap(64))
             {
-                return Icon.FromHandle(bmp.GetHicon());
+                return appIcon = Icon.FromHandle(bmp.GetHicon());
             }
         }
 

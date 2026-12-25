@@ -85,14 +85,8 @@ namespace ContasAPagar
             selectedYear = DateTime.Now.Year;
 
             InitializeComponent();
-            EnsureSampleWelcomeIfNeeded();
             SyncTabContext();
             RefreshAllViews();
-        }
-
-        private void EnsureSampleWelcomeIfNeeded()
-        {
-            // Keep clean if user has data; if brand new and empty, no forced clutter unless requested
         }
 
         // ---------------------------------------------------------------------
@@ -188,24 +182,13 @@ namespace ContasAPagar
             return selectedPersonId == null ? "Todas as Pessoas" : db.GetPersonName(selectedPersonId);
         }
 
-        private static decimal GetMonthAmount(BillDefinition bill, MonthlyPaymentRecord rec)
-        {
-            return (rec != null && rec.CustomAmount > 0) ? rec.CustomAmount : bill.Amount;
-        }
-
-        /// <summary>Conta variável cujo valor real do mês ainda não foi informado (está usando a estimativa).</summary>
-        private static bool IsAmountPending(BillDefinition bill, MonthlyPaymentRecord rec)
-        {
-            return bill.IsVariableAmount && (rec == null || rec.CustomAmount <= 0);
-        }
-
         /// <summary>
         /// Pergunta o valor real de uma conta variável para um mês. Retorna false se cancelado.
         /// </summary>
         private bool AskVariableAmount(BillDefinition bill, int year, int month)
         {
-            var rec = GetOrCreatePaymentRecord(bill.Id, year, month, false);
-            decimal initial = GetMonthAmount(bill, rec);
+            var rec = db.FindPayment(bill.Id, year, month);
+            decimal initial = BillCalculator.GetMonthAmount(bill, rec);
             decimal? val = PromptDialog.AskAmount(
                 this,
                 "Valor da Conta",
@@ -213,35 +196,13 @@ namespace ContasAPagar
                 initial);
             if (val == null) return false;
 
-            rec = GetOrCreatePaymentRecord(bill.Id, year, month, true);
-            rec.CustomAmount = val.Value;
-            if (val.Value > 0) bill.Amount = val.Value; // vira a estimativa para os próximos meses
+            BillCalculator.SetMonthAmount(db, bill, year, month, val.Value);
             return true;
         }
 
         // ---------------------------------------------------------------------
         // HELPERS
         // ---------------------------------------------------------------------
-        private MonthlyPaymentRecord GetOrCreatePaymentRecord(string billId, int year, int month, bool createIfMissing)
-        {
-            var rec = db.Payments.FirstOrDefault(p => p.BillId == billId && p.Year == year && p.Month == month);
-            if (rec == null && createIfMissing)
-            {
-                rec = new MonthlyPaymentRecord
-                {
-                    BillId = billId,
-                    Year = year,
-                    Month = month,
-                    IsPaid = false,
-                    PaidDateStr = "",
-                    CustomAmount = 0m,
-                    CustomNotes = ""
-                };
-                db.Payments.Add(rec);
-            }
-            return rec;
-        }
-
         private string GetSelectedBillId()
         {
             if (tabControl.SelectedIndex == 0 && gridAnnual.CurrentRow != null)
@@ -263,12 +224,11 @@ namespace ContasAPagar
         {
             if (tabControl != null && (tabControl.SelectedIndex == TabAnnual || tabControl.SelectedIndex == TabSummary))
             {
-                selectedYear += delta;
-                selectedYear = Math.Min(2100, Math.Max(2020, selectedYear));
+                selectedYear = Math.Min(BillCalculator.MaxYear, Math.Max(BillCalculator.MinYear, selectedYear + delta));
             }
             else
             {
-                DateTime dt = new DateTime(selectedYear, selectedMonth, 1).AddMonths(delta);
+                DateTime dt = BillCalculator.ShiftMonth(selectedYear, selectedMonth, delta);
                 selectedMonth = dt.Month;
                 selectedYear = dt.Year;
             }

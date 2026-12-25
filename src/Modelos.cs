@@ -132,11 +132,41 @@ namespace ContasAPagar
                     p.Name = p.IsMain ? Person.MainPersonDefaultName : "Sem nome";
             }
 
+            Payments.RemoveAll(p => p == null);
+            Bills.RemoveAll(b => b == null);
             foreach (var b in Bills)
             {
+                if (string.IsNullOrEmpty(b.Id)) b.Id = Guid.NewGuid().ToString("N");
                 if (string.IsNullOrEmpty(b.PersonId) || !People.Any(p => p.Id == b.PersonId))
                     b.PersonId = Person.MainPersonId;
             }
+        }
+
+        public MonthlyPaymentRecord FindPayment(string billId, int year, int month)
+        {
+            foreach (var p in Payments)
+            {
+                if (p.Year == year && p.Month == month && p.BillId == billId) return p;
+            }
+            return null;
+        }
+
+        public MonthlyPaymentRecord GetOrCreatePayment(string billId, int year, int month)
+        {
+            var rec = FindPayment(billId, year, month);
+            if (rec == null)
+            {
+                rec = new MonthlyPaymentRecord
+                {
+                    BillId = billId,
+                    Year = year,
+                    Month = month,
+                    PaidDateStr = "",
+                    CustomNotes = ""
+                };
+                Payments.Add(rec);
+            }
+            return rec;
         }
 
         public Person GetPerson(string personId)

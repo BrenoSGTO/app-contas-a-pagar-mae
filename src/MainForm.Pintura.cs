@@ -9,6 +9,14 @@ namespace ContasAPagar
 {
     public partial class MainForm
     {
+        // Compartilhadas: a pintura roda para cada célula visível e criava uma fonte nova por vez
+        private static readonly Font SemiboldFont9 = new Font("Segoe UI Semibold", 9F, FontStyle.Bold);
+        private static readonly Font SemiboldFont9_5 = new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
+        private static readonly Font SemiboldFont10 = new Font("Segoe UI Semibold", 10F, FontStyle.Bold);
+        private static readonly Font SemiboldFont10_5 = new Font("Segoe UI Semibold", 10.5F, FontStyle.Bold);
+        private static readonly Font RegularFont10 = new Font("Segoe UI", 10F, FontStyle.Regular);
+        private static readonly Font RegularFont11 = new Font("Segoe UI", 11F);
+
         private void DgvSummary_CellPainting(object sender, DataGridViewCellPaintingEventArgs e)
         {
             if (e.RowIndex < 0) return;
@@ -34,8 +42,8 @@ namespace ContasAPagar
                 e.Graphics.DrawLine(p, e.CellBounds.Left, e.CellBounds.Bottom - 1, e.CellBounds.Right, e.CellBounds.Bottom - 1);
 
             Font f = (isPersonRow || isGrandRow)
-                ? new Font("Segoe UI Semibold", 10F, FontStyle.Bold)
-                : new Font("Segoe UI", 10F);
+                ? SemiboldFont10
+                : RegularFont10;
 
             Rectangle r = new Rectangle(e.CellBounds.Left + 8, e.CellBounds.Top, e.CellBounds.Width - 16, e.CellBounds.Height);
 
@@ -113,14 +121,10 @@ namespace ContasAPagar
                     if (isCurrentMonth) headerText = "● " + headerText;
 
                     Color textCol = isCurrentMonth ? Color.FromArgb(4, 120, 87) : Color.FromArgb(51, 65, 85);
-                    Font f = isCurrentMonth
-                        ? new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold)
-                        : new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold);
-
                     TextRenderer.DrawText(
                         e.Graphics,
                         headerText,
-                        f,
+                        SemiboldFont9_5,
                         e.CellBounds,
                         textCol,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
@@ -159,18 +163,18 @@ namespace ContasAPagar
                 {
                     flags |= TextFormatFlags.Left;
                     Rectangle padRect = new Rectangle(e.CellBounds.Left + 10, e.CellBounds.Top, e.CellBounds.Width - 14, e.CellBounds.Height);
-                    TextRenderer.DrawText(e.Graphics, val, new Font("Segoe UI Semibold", 10F, FontStyle.Bold), padRect, sumTextCol, flags);
+                    TextRenderer.DrawText(e.Graphics, val, SemiboldFont10, padRect, sumTextCol, flags);
                 }
                 else if (e.ColumnIndex == 14)
                 {
                     flags |= TextFormatFlags.Right;
                     Rectangle padRect = new Rectangle(e.CellBounds.Left, e.CellBounds.Top, e.CellBounds.Width - 10, e.CellBounds.Height);
-                    TextRenderer.DrawText(e.Graphics, val, new Font("Segoe UI Semibold", 10.5F, FontStyle.Bold), padRect, sumTextCol, flags);
+                    TextRenderer.DrawText(e.Graphics, val, SemiboldFont10_5, padRect, sumTextCol, flags);
                 }
                 else
                 {
                     flags |= TextFormatFlags.HorizontalCenter;
-                    TextRenderer.DrawText(e.Graphics, val, new Font("Segoe UI Semibold", 9.5F, FontStyle.Bold), e.CellBounds, sumTextCol, flags);
+                    TextRenderer.DrawText(e.Graphics, val, SemiboldFont9_5, e.CellBounds, sumTextCol, flags);
                 }
 
                 e.Handled = true;
@@ -199,7 +203,7 @@ namespace ContasAPagar
                     TextRenderer.DrawText(
                         e.Graphics,
                         "—",
-                        new Font("Segoe UI", 11F),
+                        RegularFont11,
                         e.CellBounds,
                         Color.FromArgb(203, 213, 225),
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -212,7 +216,7 @@ namespace ContasAPagar
                 var bill = db.Bills.FirstOrDefault(b => b.Id == billId);
                 if (bill != null)
                 {
-                    var rec = GetOrCreatePaymentRecord(billId, selectedYear, m, false);
+                    var rec = db.FindPayment(billId, selectedYear, m);
                     bool isPaid = rec != null && rec.IsPaid;
                     DateTime dueDate = bill.GetDueDateForMonth(selectedYear, m);
                     DateTime today = DateTime.Today;
@@ -267,7 +271,7 @@ namespace ContasAPagar
                     TextRenderer.DrawText(
                         e.Graphics,
                         pillLabel,
-                        new Font("Segoe UI Semibold", 9F, FontStyle.Bold),
+                        SemiboldFont9,
                         pillRect,
                         pillText,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
@@ -313,8 +317,8 @@ namespace ContasAPagar
             // Tab Text
             Color textColor = isSelected ? Color.FromArgb(15, 23, 42) : Color.FromArgb(100, 116, 139);
             Font tabFont = isSelected
-                ? new Font("Segoe UI Semibold", 10.5F, FontStyle.Bold)
-                : new Font("Segoe UI", 10F, FontStyle.Regular);
+                ? SemiboldFont10_5
+                : RegularFont10;
 
             TextRenderer.DrawText(
                 e.Graphics,

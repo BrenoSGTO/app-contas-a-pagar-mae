@@ -45,7 +45,7 @@ namespace ContasAPagar
                 bool isChecked = Convert.ToBoolean(row.Cells["ColPaid"].Value);
                 int year = selectedYear, month = selectedMonth;
 
-                if (isChecked && IsAmountPending(bill, GetOrCreatePaymentRecord(billId, year, month, false)))
+                if (isChecked && BillCalculator.IsAmountPending(bill, db.FindPayment(billId, year, month)))
                 {
                     // Conta de valor variável: pergunta o valor real antes de marcar como paga.
                     // Adiado para fora do evento da grade, para não abrir janela no meio da edição.
@@ -53,9 +53,8 @@ namespace ContasAPagar
                     {
                         if (AskVariableAmount(bill, year, month))
                         {
-                            var r = GetOrCreatePaymentRecord(billId, year, month, true);
-                            r.IsPaid = true;
-                            r.PaidDateStr = DateTime.Now.ToString("dd/MM/yyyy");
+                            var r = db.GetOrCreatePayment(billId, year, month);
+                            BillCalculator.SetPaid(r, true, DateTime.Now);
                             StorageService.Save(db);
                         }
                         RefreshAllViews();
@@ -63,34 +62,29 @@ namespace ContasAPagar
                     return;
                 }
 
-                var record = GetOrCreatePaymentRecord(billId, year, month, true);
-                record.IsPaid = isChecked;
-                record.PaidDateStr = isChecked ? DateTime.Now.ToString("dd/MM/yyyy") : "";
+                var record = db.GetOrCreatePayment(billId, year, month);
+                BillCalculator.SetPaid(record, isChecked, DateTime.Now);
                 StorageService.Save(db);
                 RefreshAllViews();
             }
             else if (e.ColumnIndex == gridMonthly.Columns["ColAmount"].Index)
             {
-                string raw = Convert.ToString(row.Cells["ColAmount"].Value) ?? "";
-                raw = raw.Replace("R$", "").Replace("~", "").Trim();
-                decimal val;
-                if (decimal.TryParse(raw, NumberStyles.Any, new CultureInfo("pt-BR"), out val) && val >= 0)
+                decimal? val = CellText.ParseAmount(Convert.ToString(row.Cells["ColAmount"].Value));
+                if (val != null)
                 {
-                    var record = GetOrCreatePaymentRecord(billId, selectedYear, selectedMonth, true);
-                    record.CustomAmount = val;
                     // Conta de valor fixo: o novo valor passa a valer como padrão.
                     // Conta variável: o valor digitado vira a estimativa dos meses ainda não informados.
-                    if (val > 0) bill.Amount = val;
+                    BillCalculator.SetMonthAmount(db, bill, selectedYear, selectedMonth, val.Value);
                     StorageService.Save(db);
                 }
                 BeginInvoke((Action)RefreshAllViews);
             }
             else if (e.ColumnIndex == gridMonthly.Columns["ColNotes"].Index)
             {
-                var record = GetOrCreatePaymentRecord(billId, selectedYear, selectedMonth, true);
-                string note = Convert.ToString(row.Cells["ColNotes"].Value) ?? "";
-                record.CustomNotes = note;
+                var record = db.GetOrCreatePayment(billId, selectedYear, selectedMonth);
+                record.CustomNotes = CellText.ParseNote(bill, Convert.ToString(row.Cells["ColNotes"].Value));
                 StorageService.Save(db);
+                BeginInvoke((Action)RefreshAllViews);
             }
         }
 
@@ -132,9 +126,9 @@ namespace ContasAPagar
             int inst;
             if (!bill.AppliesToMonth(selectedYear, monthClicked, out inst)) return;
 
-            var existing = GetOrCreatePaymentRecord(billId, selectedYear, monthClicked, false);
+            var existing = db.FindPayment(billId, selectedYear, monthClicked);
             bool willBePaid = existing == null || !existing.IsPaid;
-            if (willBePaid && IsAmountPending(bill, existing))
+            if (willBePaid && BillCalculator.IsAmountPending(bill, existing))
             {
                 // Conta de valor variável: pergunta o valor do mês antes de marcar como paga
                 if (!AskVariableAmount(bill, selectedYear, monthClicked))
@@ -144,9 +138,8 @@ namespace ContasAPagar
                 }
             }
 
-            var rec = GetOrCreatePaymentRecord(billId, selectedYear, monthClicked, true);
-            rec.IsPaid = !rec.IsPaid;
-            rec.PaidDateStr = rec.IsPaid ? DateTime.Now.ToString("dd/MM/yyyy") : "";
+            var rec = db.GetOrCreatePayment(billId, selectedYear, monthClicked);
+            BillCalculator.SetPaid(rec, !rec.IsPaid, DateTime.Now);
 
             StorageService.Save(db);
             RefreshAllViews();
@@ -179,10 +172,10 @@ namespace ContasAPagar
             {
                 StorageService.Save(db);
                 RefreshAllViews();
-                var rec = GetOrCreatePaymentRecord(billId, selectedYear, monthClicked, false);
+                var rec = db.FindPayment(billId, selectedYear, monthClicked);
                 lblStatusFooter.Text = string.Format("✔ Valor de '{0}' em {1}/{2} definido para {3}.",
                     bill.Name, ShortMonths[monthClicked - 1], selectedYear,
-                    GetMonthAmount(bill, rec).ToString("C2", new CultureInfo("pt-BR")));
+                    BillCalculator.GetMonthAmount(bill, rec).ToString("C2", new CultureInfo("pt-BR")));
             }
         }
 
@@ -371,7 +364,16 @@ namespace ContasAPagar
                         }
                     }
 
-                    File.WriteAllText(sfd.FileName, sb.ToString(), Encoding.UTF8);
+                    try
+                    {
+                        File.WriteAllText(sfd.FileName, sb.ToString(), Encoding.UTF8);
+                    }
+                    catch (Exception ex)
+                    {
+                        MessageBox.Show(this, "Não foi possível gravar a planilha. Se ela estiver aberta no Excel, feche e tente de novo.\n\nDetalhe: " + ex.Message,
+                            "Exportar Excel", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
                     MessageBox.Show(this, "Planilha exportada com sucesso para:\n" + sfd.FileName, "Exportação Concluída", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }

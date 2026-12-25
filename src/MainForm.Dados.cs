@@ -61,13 +61,6 @@ namespace ContasAPagar
             string selectedBillId = GetSelectedBillId();
             gridMonthly.Rows.Clear();
 
-            decimal totalMonth = 0m;
-            decimal totalPaid = 0m;
-            decimal totalPending = 0m;
-            int countTotal = 0;
-            int countPaid = 0;
-            int countPending = 0;
-
             string search = (txtSearch.Text ?? "").Trim().ToLowerInvariant();
             bool showPerson = selectedPersonId == null;
             gridMonthly.Columns["ColPerson"].Visible = showPerson;
@@ -84,24 +77,10 @@ namespace ContasAPagar
                 if (!bill.AppliesToMonth(selectedYear, selectedMonth, out installmentNum))
                     continue;
 
-                var payment = GetOrCreatePaymentRecord(bill.Id, selectedYear, selectedMonth, false);
+                var payment = db.FindPayment(bill.Id, selectedYear, selectedMonth);
                 bool isPaid = payment != null && payment.IsPaid;
-                decimal amount = GetMonthAmount(bill, payment);
-                bool amountPending = IsAmountPending(bill, payment);
-
-                // Totals always reflect all active bills in the month
-                totalMonth += amount;
-                countTotal++;
-                if (isPaid)
-                {
-                    totalPaid += amount;
-                    countPaid++;
-                }
-                else
-                {
-                    totalPending += amount;
-                    countPending++;
-                }
+                decimal amount = BillCalculator.GetMonthAmount(bill, payment);
+                bool amountPending = BillCalculator.IsAmountPending(bill, payment);
 
                 DateTime dueDate = bill.GetDueDateForMonth(selectedYear, selectedMonth);
                 DateTime today = DateTime.Today;
@@ -174,20 +153,6 @@ namespace ContasAPagar
                     rowBack = Color.White;
                 }
 
-                string noteCellText = "";
-                if (isPaid && payment != null && !string.IsNullOrEmpty(payment.PaidDateStr))
-                {
-                    noteCellText = "Pago em " + payment.PaidDateStr;
-                    if (!string.IsNullOrWhiteSpace(bill.Notes))
-                        noteCellText += " • " + bill.Notes;
-                }
-                else
-                {
-                    noteCellText = (payment != null && !string.IsNullOrWhiteSpace(payment.CustomNotes))
-                        ? payment.CustomNotes
-                        : (bill.Notes ?? "");
-                }
-
                 int rowIndex = gridMonthly.Rows.Add(
                     isPaid,
                     dueDateFormatted,
@@ -198,7 +163,7 @@ namespace ContasAPagar
                     startText,
                     amountText,
                     statusText,
-                    noteCellText
+                    CellText.BuildNote(bill, payment)
                 );
 
                 DataGridViewRow row = gridMonthly.Rows[rowIndex];
@@ -232,24 +197,29 @@ namespace ContasAPagar
             if (tabControl.SelectedIndex == 1)
             {
                 CultureInfo ptBr = new CultureInfo("pt-BR");
+                // Os cartões somam todas as contas do mês, sem considerar filtro nem busca
+                PeriodTotals totals = BillCalculator.SumMonth(db, orderedBills, selectedYear, selectedMonth);
                 lblCardTotalTitle.Text = string.Format("TOTAL NO MÊS ({0})", ShortMonths[selectedMonth - 1].ToUpper());
-                lblCardTotalValue.Text = totalMonth.ToString("C2", ptBr);
-                lblCardTotalSub.Text = string.Format("{0} conta(s) neste mês", countTotal);
+                lblCardTotalValue.Text = totals.Total.ToString("C2", ptBr);
+                lblCardTotalSub.Text = string.Format("{0} conta(s) neste mês", totals.Count);
 
                 lblCardPaidTitle.Text = string.Format("JÁ PAGO NO MÊS ({0}) ✔", ShortMonths[selectedMonth - 1].ToUpper());
-                lblCardPaidValue.Text = totalPaid.ToString("C2", ptBr);
-                lblCardPaidSub.Text = string.Format("{0} de {1} conta(s) pagas", countPaid, countTotal);
+                lblCardPaidValue.Text = totals.Paid.ToString("C2", ptBr);
+                lblCardPaidSub.Text = string.Format("{0} de {1} conta(s) pagas", totals.PaidCount, totals.Count);
 
                 lblCardPendingTitle.Text = string.Format("FALTA PAGAR ({0})", ShortMonths[selectedMonth - 1].ToUpper());
-                lblCardPendingValue.Text = totalPending.ToString("C2", ptBr);
-                lblCardPendingSub.Text = countPending == 0 && countTotal > 0
+                lblCardPendingValue.Text = totals.Pending.ToString("C2", ptBr);
+                lblCardPendingSub.Text = totals.PendingCount == 0 && totals.Count > 0
                     ? "✔ Tudo pago neste mês!"
-                    : string.Format("{0} conta(s) pendente(s)", countPending);
+                    : string.Format("{0} conta(s) pendente(s)", totals.PendingCount);
             }
         }
 
         private void PopulateAnnualGrid()
         {
+            // Recriar as linhas joga a seleção para a primeira conta, e "Excluir"/"Editar" usam a linha atual
+            string currentBillId = gridAnnual.CurrentRow != null ? gridAnnual.CurrentRow.Tag as string : null;
+            int currentColumn = gridAnnual.CurrentCell != null ? gridAnnual.CurrentCell.ColumnIndex : 0;
             gridAnnual.Rows.Clear();
             CultureInfo ptBr = new CultureInfo("pt-BR");
 
@@ -262,60 +232,16 @@ namespace ContasAPagar
             bool showPerson = selectedPersonId == null;
             gridAnnual.Columns["AnnualBillName"].FillWeight = showPerson ? 240 : 165;
 
-            decimal[] monthTotals = new decimal[12];
-            decimal[] monthPaidTotals = new decimal[12];
-            decimal grandYearTotal = 0m;
-            decimal grandYearPaid = 0m;
+            PeriodTotals[] monthTotals = BillCalculator.SumYearByMonth(db, orderedBills, selectedYear);
+            PeriodTotals yearTotals = BillCalculator.SumAll(monthTotals);
             int totalActiveBillsInYear = 0;
-            int totalYearInstallments = 0;
-            int totalYearPaidInstallments = 0;
 
             foreach (var bill in orderedBills)
             {
-                // Check if applies to any month in selectedYear
-                bool appliesInYear = false;
-                decimal billYearTotal = 0m;
-                int billPaidCount = 0;
-                int billTotalCount = 0;
-                bool billHasOverdue = false;
-                bool billHasPending = false;
-
-                for (int m = 1; m <= 12; m++)
-                {
-                    int inst;
-                    if (bill.AppliesToMonth(selectedYear, m, out inst))
-                    {
-                        appliesInYear = true;
-                        billTotalCount++;
-                        var rec = GetOrCreatePaymentRecord(bill.Id, selectedYear, m, false);
-                        bool isPaid = rec != null && rec.IsPaid;
-                        decimal amount = GetMonthAmount(bill, rec);
-                        billYearTotal += amount;
-                        monthTotals[m - 1] += amount;
-
-                        DateTime dueDate = bill.GetDueDateForMonth(selectedYear, m);
-                        if (isPaid)
-                        {
-                            billPaidCount++;
-                            monthPaidTotals[m - 1] += amount;
-                        }
-                        else
-                        {
-                            billHasPending = true;
-                            if (dueDate < DateTime.Today)
-                            {
-                                billHasOverdue = true;
-                            }
-                        }
-                    }
-                }
-
-                if (!appliesInYear) continue;
-
+                PeriodTotals billTotals = BillCalculator.SumAll(
+                    BillCalculator.SumYearByMonth(db, new[] { bill }, selectedYear));
+                if (billTotals.Count == 0) continue; // nenhuma parcela neste ano
                 totalActiveBillsInYear++;
-                grandYearTotal += billYearTotal;
-                totalYearInstallments += billTotalCount;
-                totalYearPaidInstallments += billPaidCount;
 
                 // Search check
                 if (!string.IsNullOrEmpty(search))
@@ -328,9 +254,9 @@ namespace ContasAPagar
                 }
 
                 // Filter check for Annual View
-                if (currentFilter == "PENDENTES" && !billHasPending) continue;
-                if (currentFilter == "PAGAS" && (billHasPending || billTotalCount == 0)) continue;
-                if (currentFilter == "ATRASADAS" && !billHasOverdue) continue;
+                if (currentFilter == "PENDENTES" && billTotals.PendingCount == 0) continue;
+                if (currentFilter == "PAGAS" && billTotals.PendingCount > 0) continue;
+                if (currentFilter == "ATRASADAS" && !HasOverdueMonth(bill)) continue;
 
                 object[] rowVals = new object[15];
                 string recInfo = bill.RecurrenceCount > 0
@@ -348,7 +274,7 @@ namespace ContasAPagar
                     }
                     else
                     {
-                        var rec = GetOrCreatePaymentRecord(bill.Id, selectedYear, m, false);
+                        var rec = db.FindPayment(bill.Id, selectedYear, m);
                         bool paid = rec != null && rec.IsPaid;
                         DateTime dueDate = bill.GetDueDateForMonth(selectedYear, m);
                         rowVals[m + 1] = paid
@@ -356,17 +282,15 @@ namespace ContasAPagar
                             : string.Format("{0:00}/{1:00}", dueDate.Day, m);
                     }
                 }
-                rowVals[14] = billYearTotal.ToString("C2", ptBr);
+                rowVals[14] = billTotals.Total.ToString("C2", ptBr);
 
                 int idx = gridAnnual.Rows.Add(rowVals);
                 DataGridViewRow row = gridAnnual.Rows[idx];
                 row.Tag = bill.Id;
+                if (bill.Id == currentBillId) gridAnnual.CurrentCell = row.Cells[currentColumn];
             }
 
             // Summary rows at the bottom
-            grandYearPaid = monthPaidTotals.Sum();
-            decimal grandYearPending = grandYearTotal - grandYearPaid;
-
             if (gridAnnual.Rows.Count > 0)
             {
                 // Summary Row 1: Total Previsto por Mês
@@ -375,9 +299,9 @@ namespace ContasAPagar
                 sumTotalVals[1] = "—";
                 for (int m = 1; m <= 12; m++)
                 {
-                    sumTotalVals[m + 1] = monthTotals[m - 1] > 0 ? monthTotals[m - 1].ToString("C0", ptBr) : "R$ 0";
+                    sumTotalVals[m + 1] = monthTotals[m - 1].Total > 0 ? monthTotals[m - 1].Total.ToString("C0", ptBr) : "R$ 0";
                 }
-                sumTotalVals[14] = grandYearTotal.ToString("C2", ptBr);
+                sumTotalVals[14] = yearTotals.Total.ToString("C2", ptBr);
 
                 int sIdx1 = gridAnnual.Rows.Add(sumTotalVals);
                 DataGridViewRow sRow1 = gridAnnual.Rows[sIdx1];
@@ -392,9 +316,9 @@ namespace ContasAPagar
                 sumPaidVals[1] = "—";
                 for (int m = 1; m <= 12; m++)
                 {
-                    sumPaidVals[m + 1] = monthPaidTotals[m - 1] > 0 ? monthPaidTotals[m - 1].ToString("C0", ptBr) : "R$ 0";
+                    sumPaidVals[m + 1] = monthTotals[m - 1].Paid > 0 ? monthTotals[m - 1].Paid.ToString("C0", ptBr) : "R$ 0";
                 }
-                sumPaidVals[14] = grandYearPaid.ToString("C2", ptBr);
+                sumPaidVals[14] = yearTotals.Paid.ToString("C2", ptBr);
 
                 int sIdx2 = gridAnnual.Rows.Add(sumPaidVals);
                 DataGridViewRow sRow2 = gridAnnual.Rows[sIdx2];
@@ -408,19 +332,32 @@ namespace ContasAPagar
             if (tabControl.SelectedIndex == TabAnnual || tabControl.SelectedIndex == TabSummary)
             {
                 lblCardTotalTitle.Text = string.Format("TOTAL PREVISTO ({0})", selectedYear);
-                lblCardTotalValue.Text = grandYearTotal.ToString("C2", ptBr);
+                lblCardTotalValue.Text = yearTotals.Total.ToString("C2", ptBr);
                 lblCardTotalSub.Text = string.Format("{0} conta(s) ativas no ano", totalActiveBillsInYear);
 
                 lblCardPaidTitle.Text = string.Format("JÁ PAGO NO ANO ({0}) ✔", selectedYear);
-                lblCardPaidValue.Text = grandYearPaid.ToString("C2", ptBr);
-                lblCardPaidSub.Text = string.Format("{0} de {1} parcelas pagas", totalYearPaidInstallments, totalYearInstallments);
+                lblCardPaidValue.Text = yearTotals.Paid.ToString("C2", ptBr);
+                lblCardPaidSub.Text = string.Format("{0} de {1} parcelas pagas", yearTotals.PaidCount, yearTotals.Count);
 
                 lblCardPendingTitle.Text = string.Format("RESTANTE NO ANO ({0})", selectedYear);
-                lblCardPendingValue.Text = grandYearPending.ToString("C2", ptBr);
-                lblCardPendingSub.Text = grandYearPending <= 0 && grandYearTotal > 0
+                lblCardPendingValue.Text = yearTotals.Pending.ToString("C2", ptBr);
+                lblCardPendingSub.Text = yearTotals.Pending <= 0 && yearTotals.Total > 0
                     ? "✔ Todas as contas quitadas!"
-                    : string.Format("{0} parcelas pendentes", totalYearInstallments - totalYearPaidInstallments);
+                    : string.Format("{0} parcelas pendentes", yearTotals.PendingCount);
             }
+        }
+
+        private bool HasOverdueMonth(BillDefinition bill)
+        {
+            for (int m = 1; m <= 12; m++)
+            {
+                int inst;
+                if (!bill.AppliesToMonth(selectedYear, m, out inst)) continue;
+                var rec = db.FindPayment(bill.Id, selectedYear, m);
+                bool paid = rec != null && rec.IsPaid;
+                if (!paid && bill.GetDueDateForMonth(selectedYear, m) < DateTime.Today) return true;
+            }
+            return false;
         }
 
         // ---------------------------------------------------------------------
@@ -441,19 +378,13 @@ namespace ContasAPagar
             var agg = new SummaryAgg { Label = label };
             foreach (var bill in bills)
             {
-                bool applies = false;
-                for (int m = 1; m <= 12; m++)
-                {
-                    int inst;
-                    if (!bill.AppliesToMonth(selectedYear, m, out inst)) continue;
-                    applies = true;
-                    var rec = GetOrCreatePaymentRecord(bill.Id, selectedYear, m, false);
-                    decimal amount = GetMonthAmount(bill, rec);
-                    agg.Year += amount;
-                    if (rec != null && rec.IsPaid) agg.Paid += amount;
-                    if (m == selectedMonth) agg.Month += amount;
-                }
-                if (applies) agg.Count++;
+                PeriodTotals[] months = BillCalculator.SumYearByMonth(db, new[] { bill }, selectedYear);
+                PeriodTotals year = BillCalculator.SumAll(months);
+                if (year.Count == 0) continue;
+                agg.Count++;
+                agg.Year += year.Total;
+                agg.Paid += year.Paid;
+                agg.Month += months[selectedMonth - 1].Total;
             }
             return agg;
         }
