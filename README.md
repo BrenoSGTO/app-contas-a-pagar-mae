@@ -106,8 +106,21 @@ O script gera:
 - `dist/instalador.exe`: Instalador com interface gráfica.
 - `dist/Instalador-ContasAPagar.zip`: Pacote compactado pronto para distribuição.
 
+### Testes:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\test.ps1
+```
+Os testes usam só pastas temporárias e não tocam nas contas salvas no computador.
+
+### Onde ficam os dados:
+Na pasta `%APPDATA%\ContasAPagarMae`:
+- `contas_dados.json`: as contas.
+- `contas_dados.json.bak`: a versão anterior ao último salvamento.
+- `Backups\contas_backup_AAAA-MM-DD.json`: a última versão salva em cada dia.
+- `contas_dados.danificado-*.json`: um arquivo que não pôde ser lido. O programa guarda o original e recupera as contas da cópia mais recente.
+
 ### Publicando uma nova versão:
-1. Altere a constante `AppVersion` em [`src/ContasAPagar.cs`](src/ContasAPagar.cs).
+1. Altere a constante `Version` em [`src/AppInfo.cs`](src/AppInfo.cs). A tag da release precisa ter o mesmo número: o atualizador recusa um `.exe` de versão diferente da anunciada.
 2. Execute o build:
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\build.ps1

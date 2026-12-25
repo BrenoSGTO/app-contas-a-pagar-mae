@@ -10,7 +10,7 @@ namespace ContasAPagar
     public static class StorageService
     {
         /// <summary>Pasta alternativa para testes. Null = pasta de dados do usuário.</summary>
-        internal static string DataFolderOverride;
+        internal static string DataFolderOverride = null;
 
         /// <summary>Exibição de avisos, substituível nos testes.</summary>
         internal static Action<string, string, MessageBoxIcon> Notify = (text, title, icon) =>
