@@ -2,10 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
-using System.Linq;
 using System.Net;
-using System.Text;
-using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -16,18 +13,12 @@ namespace ContasAPagar
     // =========================================================================
     public static class AutoUpdater
     {
-        public class ReleaseInfo
-        {
-            public string TagName;
-            public string VersionString;
-            public string DownloadUrl;
-            public string AssetName;
-            public string ReleaseNotes;
-            public string HtmlUrl;
-        }
+        private static bool running;
 
-        public static async Task CheckAndPromptUpdate(Form parentForm, bool silentIfUpToDate = false)
+        public static async Task CheckAndPromptUpdate(Form parentForm)
         {
+            if (running) return; // segundo clique enquanto a consulta anterior não terminou
+            running = true;
             Cursor oldCursor = parentForm.Cursor;
             try
             {
@@ -37,33 +28,15 @@ namespace ContasAPagar
                 ReleaseInfo latest = await Task.Run(() => FetchLatestRelease());
                 parentForm.Cursor = oldCursor;
 
-                if (latest == null || string.IsNullOrEmpty(latest.VersionString))
+                if (!ReleaseInfo.IsNewerVersion(AppInfo.Version, latest.VersionString))
                 {
-                    if (!silentIfUpToDate)
-                    {
-                        MessageBox.Show(
-                            parentForm,
-                            "Não foi possível verificar atualizações no momento ou ainda não há versões publicadas no GitHub.",
-                            "Verificar Atualizações",
-                            MessageBoxButtons.OK,
-                            MessageBoxIcon.Information);
-                    }
-                    return;
-                }
-
-                bool isNewer = IsNewerVersion(StorageService.AppVersion, latest.VersionString);
-                if (!isNewer)
-                {
-                    if (!silentIfUpToDate)
-                    {
-                        MessageBox.Show(
-                            parentForm,
-                            "Seu programa já está na versão mais recente! (v" + StorageService.AppVersion + ")\n\n" +
-                            "Repositório GitHub: " + StorageService.GitHubRepo,
-                            "Programa Atualizado ✓",
-                            MessageBoxButtons.OK,
-                            MessageBoxIcon.Information);
-                    }
+                    MessageBox.Show(
+                        parentForm,
+                        "Seu programa já está na versão mais recente! (v" + AppInfo.Version + ")\n\n" +
+                        "Repositório GitHub: " + AppInfo.GitHubRepo,
+                        "Programa Atualizado ✓",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
                     return;
                 }
 
@@ -74,7 +47,7 @@ namespace ContasAPagar
                     "{2}\n\n" +
                     "Deseja baixar e instalar a atualização automaticamente agora?\n" +
                     "(Suas contas cadastradas serão mantidas com total segurança!)",
-                    StorageService.AppVersion,
+                    AppInfo.Version,
                     latest.VersionString,
                     string.IsNullOrWhiteSpace(latest.ReleaseNotes) ? "Melhorias e correções de bugs." : latest.ReleaseNotes);
 
@@ -87,15 +60,16 @@ namespace ContasAPagar
             catch (Exception ex)
             {
                 parentForm.Cursor = oldCursor;
-                if (!silentIfUpToDate)
-                {
-                    MessageBox.Show(
-                        parentForm,
-                        "Erro ao consultar atualizações no GitHub:\n" + ex.Message,
-                        "Verificar Atualizações",
-                        MessageBoxButtons.OK,
-                        MessageBoxIcon.Warning);
-                }
+                MessageBox.Show(
+                    parentForm,
+                    "Erro ao consultar atualizações no GitHub:\n" + ex.Message,
+                    "Verificar Atualizações",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+            }
+            finally
+            {
+                running = false;
             }
         }
 
@@ -103,51 +77,16 @@ namespace ContasAPagar
         {
             try
             {
-                string apiUrl = "https://api.github.com/repos/" + StorageService.GitHubRepo + "/releases/latest";
+                string apiUrl = "https://api.github.com/repos/" + AppInfo.GitHubRepo + "/releases/latest";
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(apiUrl);
-                req.UserAgent = "ContasAPagarMae-AutoUpdater/" + StorageService.AppVersion;
+                req.UserAgent = "ContasAPagarMae-AutoUpdater/" + AppInfo.Version;
                 req.Accept = "application/vnd.github.v3+json";
                 req.Timeout = 10000;
 
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                using (StreamReader reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                using (Stream json = resp.GetResponseStream())
                 {
-                    string json = reader.ReadToEnd();
-                    string tag = ExtractJsonValue(json, "tag_name");
-                    string body = ExtractJsonValue(json, "body");
-                    string htmlUrl = ExtractJsonValue(json, "html_url");
-
-                    // Find browser_download_url for .exe or .zip
-                    var matches = Regex.Matches(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+)\"");
-                    string bestUrl = null;
-                    string bestName = null;
-
-                    foreach (Match m in matches)
-                    {
-                        string url = m.Groups[1].Value;
-                        if (url.EndsWith("ContasAPagar.exe", StringComparison.OrdinalIgnoreCase))
-                        {
-                            bestUrl = url;
-                            bestName = Path.GetFileName(new Uri(url).LocalPath);
-                            break;
-                        }
-                        if (url.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && bestUrl == null)
-                        {
-                            bestUrl = url;
-                            bestName = Path.GetFileName(new Uri(url).LocalPath);
-                        }
-                    }
-
-                    string cleanVer = (tag ?? "").Trim().TrimStart('v', 'V');
-                    return new ReleaseInfo
-                    {
-                        TagName = tag,
-                        VersionString = cleanVer,
-                        DownloadUrl = bestUrl,
-                        AssetName = bestName,
-                        ReleaseNotes = UnescapeJson(body),
-                        HtmlUrl = htmlUrl
-                    };
+                    return ReleaseInfo.FromApi(json);
                 }
             }
             catch
@@ -159,33 +98,15 @@ namespace ContasAPagar
 
         private static ReleaseInfo FetchLatestReleaseWebFallback()
         {
-            string latestUrl = "https://github.com/" + StorageService.GitHubRepo + "/releases/latest";
+            string latestUrl = "https://github.com/" + AppInfo.GitHubRepo + "/releases/latest";
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(latestUrl);
-            req.UserAgent = "ContasAPagarMae-AutoUpdater/" + StorageService.AppVersion;
+            req.UserAgent = "ContasAPagarMae-AutoUpdater/" + AppInfo.Version;
             req.AllowAutoRedirect = false;
             req.Timeout = 10000;
 
             using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
             {
-                string location = resp.Headers["Location"];
-                if (string.IsNullOrEmpty(location))
-                {
-                    throw new Exception("Não foi possível obter a versão mais recente via GitHub.");
-                }
-
-                string tag = location.Substring(location.LastIndexOf('/') + 1);
-                string cleanVer = tag.Trim().TrimStart('v', 'V');
-                string downloadUrl = "https://github.com/" + StorageService.GitHubRepo + "/releases/latest/download/ContasAPagar.exe";
-
-                return new ReleaseInfo
-                {
-                    TagName = tag,
-                    VersionString = cleanVer,
-                    DownloadUrl = downloadUrl,
-                    AssetName = "ContasAPagar.exe",
-                    ReleaseNotes = "Atualização automática obtida via GitHub Releases.",
-                    HtmlUrl = location
-                };
+                return ReleaseInfo.FromRedirect(resp.Headers["Location"], AppInfo.GitHubRepo);
             }
         }
 
@@ -226,7 +147,14 @@ namespace ContasAPagar
             };
             progressModal.Controls.Add(lbl);
             progressModal.Controls.Add(pb);
+            // Bloqueia a janela principal para ninguém editar nem fechar no meio da troca
+            parentForm.Enabled = false;
             progressModal.Show(parentForm);
+            Action closeProgress = () =>
+            {
+                parentForm.Enabled = true;
+                progressModal.Dispose();
+            };
 
             try
             {
@@ -236,40 +164,21 @@ namespace ContasAPagar
                 if (Directory.Exists(workDir)) Directory.Delete(workDir, true);
                 Directory.CreateDirectory(workDir);
 
-                string downloadedFile = Path.Combine(workDir, release.AssetName ?? "update_pkg.exe");
-
+                string downloadedFile = Path.Combine(workDir, release.IsZip ? "pacote.zip" : ReleaseInfo.ExeName);
                 await Task.Run(() =>
                 {
-                    using (WebClient wc = new WebClient())
-                    {
-                        wc.Headers.Add("User-Agent", "ContasAPagarMae-AutoUpdater");
-                        wc.DownloadFile(release.DownloadUrl, downloadedFile);
-                    }
+                    DownloadFile(release.DownloadUrl, downloadedFile);
+                    release.VerifyDownload(downloadedFile);
+
+                    string newExePath = release.IsZip ? ExtractExecutable(downloadedFile, workDir) : downloadedFile;
+                    release.VerifyExecutable(newExePath);
+
+                    ExecutableSwap.Replace(newExePath, currentExe);
                 });
+                InstallerForm.DeleteFileW(currentExe + ":Zone.Identifier");
+                try { Directory.Delete(workDir, true); } catch { }
 
-                string newExePath = downloadedFile;
-                if (downloadedFile.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
-                {
-                    string extractDir = Path.Combine(workDir, "extracted");
-                    ZipFile.ExtractToDirectory(downloadedFile, extractDir);
-                    string[] exes = Directory.GetFiles(extractDir, "*.exe", SearchOption.AllDirectories);
-                    if (exes.Length == 0)
-                        throw new Exception("Nenhum arquivo .exe encontrado no pacote de atualização.");
-                    newExePath = exes[0];
-                }
-
-                // Native Windows in-place rename (Windows allows renaming a running .exe and placing the new one in its place without any .bat script!)
-                string backupExe = currentExe + ".old";
-                if (File.Exists(backupExe))
-                {
-                    try { File.Delete(backupExe); } catch { }
-                }
-
-                File.Move(currentExe, backupExe);
-                File.Copy(newExePath, currentExe, true);
-                try { InstallerForm.DeleteFileW(currentExe + ":Zone.Identifier"); } catch { }
-
-                progressModal.Close();
+                closeProgress();
 
                 MessageBox.Show(
                     parentForm,
@@ -278,18 +187,28 @@ namespace ContasAPagar
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
 
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                SingleInstance.Release(); // senão a nova versão acharia que o programa já está aberto
+                try
                 {
-                    FileName = currentExe,
-                    WorkingDirectory = appDir,
-                    UseShellExecute = true
-                });
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+                    {
+                        FileName = currentExe,
+                        WorkingDirectory = appDir,
+                        UseShellExecute = true
+                    });
+                }
+                catch (Exception)
+                {
+                    SingleInstance.TryAcquire(0);
+                    ExecutableSwap.Rollback(currentExe);
+                    throw;
+                }
 
                 Application.Exit();
             }
             catch (Exception ex)
             {
-                progressModal.Close();
+                closeProgress();
                 MessageBox.Show(
                     parentForm,
                     "Não foi possível aplicar a atualização automática:\n" + ex.Message,
@@ -299,39 +218,31 @@ namespace ContasAPagar
             }
         }
 
-        public static bool IsNewerVersion(string currentVer, string remoteVer)
+        private static void DownloadFile(string url, string path)
         {
-            try
+            HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
+            req.UserAgent = "ContasAPagarMae-AutoUpdater";
+            req.Timeout = 30000;
+            req.ReadWriteTimeout = 60000;
+            using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
+            using (Stream input = resp.GetResponseStream())
+            using (FileStream output = File.Create(path))
             {
-                Version v1 = new Version(NormalizeVer(currentVer));
-                Version v2 = new Version(NormalizeVer(remoteVer));
-                return v2 > v1;
-            }
-            catch
-            {
-                return !string.Equals(currentVer, remoteVer, StringComparison.OrdinalIgnoreCase);
+                input.CopyTo(output);
+                // Uma conexão interrompida pode terminar a leitura sem erro
+                if (resp.ContentLength >= 0 && output.Length != resp.ContentLength)
+                    throw new IOException("O download foi interrompido. Tente novamente.");
             }
         }
 
-        private static string NormalizeVer(string v)
+        private static string ExtractExecutable(string zipPath, string workDir)
         {
-            string clean = Regex.Replace(v ?? "1.0.0", @"[^0-9\.]", "");
-            string[] parts = clean.Split(new[] { '.' }, StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length == 1) return parts[0] + ".0.0";
-            if (parts.Length == 2) return parts[0] + "." + parts[1] + ".0";
-            return string.Join(".", parts.Take(4));
-        }
-
-        private static string ExtractJsonValue(string json, string key)
-        {
-            var m = Regex.Match(json, "\"" + Regex.Escape(key) + "\"\\s*:\\s*\"((?:\\\\\"|[^\"])*)\"");
-            return m.Success ? m.Groups[1].Value : "";
-        }
-
-        private static string UnescapeJson(string s)
-        {
-            if (string.IsNullOrEmpty(s)) return "";
-            return s.Replace("\\r\\n", "\n").Replace("\\n", "\n").Replace("\\\"", "\"").Replace("\\\\", "\\");
+            string extractDir = Path.Combine(workDir, "extracted");
+            ZipFile.ExtractToDirectory(zipPath, extractDir);
+            string[] exes = Directory.GetFiles(extractDir, "*.exe", SearchOption.AllDirectories);
+            if (exes.Length == 0)
+                throw new Exception("Nenhum arquivo .exe encontrado no pacote de atualização.");
+            return exes[0];
         }
     }
 }

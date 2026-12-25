@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Runtime.Serialization.Json;
 using System.Windows.Forms;
 
 namespace ContasAPagar
@@ -10,80 +9,60 @@ namespace ContasAPagar
     // =========================================================================
     public static class StorageService
     {
-        public static readonly string AppVersion = "1.3.0";
-        public static readonly string GitHubRepo = "BrenoSGTO/app-contas-a-pagar-mae";
+        /// <summary>Pasta alternativa para testes. Null = pasta de dados do usuário.</summary>
+        internal static string DataFolderOverride;
+
+        /// <summary>Exibição de avisos, substituível nos testes.</summary>
+        internal static Action<string, string, MessageBoxIcon> Notify = (text, title, icon) =>
+            MessageBox.Show(text, title, MessageBoxButtons.OK, icon);
 
         public static string GetDataFolder()
         {
-            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            string dir = Path.Combine(appData, "ContasAPagarMae");
+            string dir = DataFolderOverride ?? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ContasAPagarMae");
             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
             return dir;
         }
 
-        public static string GetDatabasePath()
-        {
-            return Path.Combine(GetDataFolder(), "contas_dados.json");
-        }
-
-        public static string GetBackupFolder()
-        {
-            string dir = Path.Combine(GetDataFolder(), "Backups");
-            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
-            return dir;
-        }
-
+        /// <summary>
+        /// Abre as contas. Lança DatabaseUnavailableException se o arquivo existir mas estiver
+        /// inacessível: nesse caso o programa deve fechar, e não continuar com uma planilha vazia.
+        /// </summary>
         public static AppDatabase Load()
         {
-            string path = GetDatabasePath();
-            if (!File.Exists(path))
+            LoadResult result = new DatabaseFile(GetDataFolder()).Load();
+
+            if (result.RecoveredFrom != null)
             {
-                var db = new AppDatabase();
-                Save(db);
-                return db;
+                Notify(
+                    "O arquivo das contas estava com problema e foi recuperado de uma cópia de segurança de " +
+                    result.RecoveredDate.ToString("dd/MM/yyyy 'às' HH:mm") + ".\n\n" +
+                    "Confira se as últimas alterações estão na planilha." +
+                    (result.DamagedCopy != null ? "\n\nO arquivo com problema foi guardado em:\n" + result.DamagedCopy : ""),
+                    "Contas Recuperadas", MessageBoxIcon.Warning);
+            }
+            else if (result.DamagedCopy != null)
+            {
+                Notify(
+                    "O arquivo das contas está com problema e não há cópia de segurança para recuperar. A planilha vai abrir vazia.\n\n" +
+                    "O arquivo com problema foi guardado em:\n" + result.DamagedCopy,
+                    "Aviso", MessageBoxIcon.Error);
             }
 
-            try
-            {
-                byte[] bytes = File.ReadAllBytes(path);
-                using (var ms = new MemoryStream(bytes))
-                {
-                    var ser = new DataContractJsonSerializer(typeof(AppDatabase));
-                    var loaded = (AppDatabase)ser.ReadObject(ms);
-                    if (loaded == null) return new AppDatabase();
-                    loaded.EnsureIntegrity();
-                    return loaded;
-                }
-            }
-            catch (Exception ex)
-            {
-                MessageBox.Show("Aviso ao ler banco de dados: " + ex.Message, "Aviso", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                return new AppDatabase();
-            }
+            if (result.RecoveredFrom != null || result.DamagedCopy != null || !File.Exists(new DatabaseFile(GetDataFolder()).MainPath))
+                Save(result.Database);
+            return result.Database;
         }
 
         public static void Save(AppDatabase db)
         {
             try
             {
-                string path = GetDatabasePath();
-                using (var ms = new MemoryStream())
-                {
-                    var ser = new DataContractJsonSerializer(typeof(AppDatabase));
-                    ser.WriteObject(ms, db);
-                    File.WriteAllBytes(path, ms.ToArray());
-                }
-
-                // Daily automatic backup
-                string backupFile = Path.Combine(GetBackupFolder(), "contas_backup_" + DateTime.Now.ToString("yyyy-MM-dd") + ".json");
-                if (!File.Exists(backupFile))
-                {
-                    File.Copy(path, backupFile, true);
-                }
+                new DatabaseFile(GetDataFolder()).Save(db);
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Erro ao salvar dados: " + ex.Message, "Erro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                Notify("Erro ao salvar dados: " + ex.Message, "Erro", MessageBoxIcon.Error);
             }
         }
     }

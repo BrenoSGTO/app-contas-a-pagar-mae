@@ -10,7 +10,7 @@ namespace ContasAPagar
     {
         private void InitializeComponent()
         {
-            Text = "Contas a Pagar da Mãe - Planilha Inteligente (v" + StorageService.AppVersion + ")";
+            Text = "Contas a Pagar da Mãe - Planilha Inteligente (v" + AppInfo.Version + ")";
             Size = new Size(1260, 800);
             MinimumSize = new Size(1024, 640);
             StartPosition = FormStartPosition.CenterScreen;
@@ -88,7 +88,7 @@ namespace ContasAPagar
             };
 
             Button btnUpdate = CreateHeaderButton("Atualizações", Color.FromArgb(30, 41, 59), Color.FromArgb(241, 245, 249), 140, Color.FromArgb(71, 85, 105));
-            btnUpdate.Click += async (s, e) => await AutoUpdater.CheckAndPromptUpdate(this, false);
+            btnUpdate.Click += async (s, e) => await AutoUpdater.CheckAndPromptUpdate(this);
             rightTopActions.Controls.Add(btnUpdate);
 
             Button btnExportCsv = CreateHeaderButton("Exportar Excel", Color.FromArgb(30, 41, 59), Color.FromArgb(241, 245, 249), 140, Color.FromArgb(71, 85, 105));

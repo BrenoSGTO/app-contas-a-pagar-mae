@@ -18,14 +18,6 @@ namespace ContasAPagar
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
-            try
-            {
-                string oldFile = Application.ExecutablePath + ".old";
-                if (File.Exists(oldFile)) File.Delete(oldFile);
-                InstallerForm.DeleteFileW(Application.ExecutablePath + ":Zone.Identifier");
-            }
-            catch { }
-
             string exeName = Path.GetFileName(Application.ExecutablePath) ?? "";
             bool hasInstallFlag = args != null && args.Any(a =>
                 string.Equals(a, "--install", StringComparison.OrdinalIgnoreCase) ||
@@ -33,15 +25,6 @@ namespace ContasAPagar
 
             bool hasUninstallFlag = args != null && args.Any(a =>
                 string.Equals(a, "--uninstall", StringComparison.OrdinalIgnoreCase));
-
-            bool hasSelfTestFlag = args != null && args.Any(a =>
-                string.Equals(a, "--self-test", StringComparison.OrdinalIgnoreCase));
-
-            if (hasSelfTestFlag)
-            {
-                Environment.ExitCode = RunSelfTest();
-                return;
-            }
 
             if (hasUninstallFlag)
             {
@@ -56,98 +39,56 @@ namespace ContasAPagar
                 return;
             }
 
-            Application.Run(new MainForm());
+            RunMainForm();
         }
 
-        private static int RunSelfTest()
+        private static void RunMainForm()
         {
+            if (!SingleInstance.TryAcquire(0))
+            {
+                if (SingleInstance.ActivateOther()) return;
+                // Sem janela visível: o outro processo pode estar terminando de fechar
+                if (!SingleInstance.TryAcquire(5000))
+                {
+                    MessageBox.Show("O programa Contas a Pagar já está aberto.", "Contas a Pagar", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+            }
+
+            string exePath = Application.ExecutablePath;
+            MainForm form;
             try
             {
-                var bill = new BillDefinition
-                {
-                    Name = "Parcela Geladeira",
-                    Category = "Casa / Moradia",
-                    Amount = 250.50m,
-                    DueDay = 15,
-                    StartMonth = 11,
-                    StartYear = 2026,
-                    RecurrenceCount = 6
-                };
-
-                int inst;
-                // Before start month -> false
-                if (bill.AppliesToMonth(2026, 10, out inst))
-                    throw new Exception("Should not apply before start month");
-
-                // 1st month -> true, inst = 1
-                if (!bill.AppliesToMonth(2026, 11, out inst) || inst != 1)
-                    throw new Exception("Should apply to 1st month with installment 1");
-
-                // 6th month (April 2027) -> true, inst = 6
-                if (!bill.AppliesToMonth(2027, 4, out inst) || inst != 6)
-                    throw new Exception("Should apply to 6th month with installment 6");
-
-                // 7th month (May 2027) -> false
-                if (bill.AppliesToMonth(2027, 5, out inst))
-                    throw new Exception("Should not apply after RecurrenceCount months");
-
-                // Due date check including February clamping
-                var billDay31 = new BillDefinition { DueDay = 31, StartMonth = 1, StartYear = 2026, RecurrenceCount = 0 };
-                DateTime febDue = billDay31.GetDueDateForMonth(2026, 2);
-                if (febDue.Day != 28 || febDue.Month != 2)
-                    throw new Exception("February due date clamping failed");
-
-                // Version comparison check
-                if (!AutoUpdater.IsNewerVersion("1.0.0", "1.0.1") || !AutoUpdater.IsNewerVersion("1.0.0", "1.1.0"))
-                    throw new Exception("AutoUpdater version comparison failed");
-
-                // Migração de banco antigo (sem pessoas): cria a pessoa principal e atribui as contas
-                var legacyJson = "{\"Bills\":[{\"Id\":\"a1\",\"Name\":\"Luz\",\"Amount\":100,\"DueDay\":5,\"StartMonth\":1,\"StartYear\":2026,\"RecurrenceCount\":0,\"Active\":true}],\"Payments\":[]}";
-                AppDatabase legacy;
-                using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(legacyJson)))
-                {
-                    legacy = (AppDatabase)new DataContractJsonSerializer(typeof(AppDatabase)).ReadObject(ms);
-                }
-                legacy.EnsureIntegrity();
-                if (legacy.People.Count != 1 || !legacy.People[0].IsMain)
-                    throw new Exception("Legacy migration should create the main person");
-                if (legacy.Bills[0].PersonId != Person.MainPersonId || legacy.Bills[0].IsVariableAmount)
-                    throw new Exception("Legacy bills should belong to main person and be fixed-amount");
-
-                // Round-trip das novas propriedades
-                var other = new Person { Name = "Vó" };
-                legacy.People.Add(other);
-                legacy.Bills.Add(new BillDefinition { Name = "Água Vó", PersonId = other.Id, IsVariableAmount = true });
-                AppDatabase roundTrip;
-                using (var ms = new MemoryStream())
-                {
-                    var ser = new DataContractJsonSerializer(typeof(AppDatabase));
-                    ser.WriteObject(ms, legacy);
-                    ms.Position = 0;
-                    roundTrip = (AppDatabase)ser.ReadObject(ms);
-                }
-                roundTrip.EnsureIntegrity();
-                var water = roundTrip.Bills.First(b => b.Name == "Água Vó");
-                if (water.PersonId != other.Id || !water.IsVariableAmount || roundTrip.People.Count != 2)
-                    throw new Exception("Person / variable amount round-trip failed");
-
-                // Instantiate forms to verify UI layout construction
-                using (var mainForm = new MainForm())
-                using (var dlg = new BillDialog(bill, 11, 2026, roundTrip.OrderedPeople(), other.Id))
-                using (var peopleDlg = new PeopleManagerDialog(roundTrip))
-                using (var instForm = new InstallerForm())
-                {
-                    mainForm.RefreshAllViews();
-                }
-
-                Console.WriteLine("SELF_TEST_OK");
-                return 0;
+                form = new MainForm();
+            }
+            catch (DatabaseUnavailableException ex)
+            {
+                MessageBox.Show(
+                    ex.Message + "\n\n" +
+                    "O programa vai fechar para não correr o risco de apagar as contas. Nada foi perdido: " +
+                    "feche outros programas ou reinicie o computador e tente abrir de novo.\n\n" +
+                    "Detalhe: " + (ex.InnerException ?? ex).Message,
+                    "Contas a Pagar", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine("SELF_TEST_FAILED: " + ex);
-                return 1;
+                // Primeira abertura depois de atualizar e a tela não abriu: volta para a versão anterior
+                if (!ExecutableSwap.Rollback(exePath)) throw;
+                MessageBox.Show(
+                    "A nova versão não conseguiu abrir. O programa vai voltar para a versão anterior.\n\nDetalhe: " + ex.Message,
+                    "Contas a Pagar", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                SingleInstance.Release();
+                System.Diagnostics.Process.Start(exePath);
+                return;
             }
+
+            form.Shown += (s, e) =>
+            {
+                ExecutableSwap.CleanUp(exePath);
+                InstallerForm.DeleteFileW(exePath + ":Zone.Identifier");
+            };
+            Application.Run(form);
         }
 
         private static void RunUninstall()

@@ -24,7 +24,7 @@ namespace ContasAPagar
 
         public InstallerForm()
         {
-            Text = "Instalador - Contas a Pagar da Mãe (v" + StorageService.AppVersion + ")";
+            Text = "Instalador - Contas a Pagar da Mãe (v" + AppInfo.Version + ")";
             Size = new Size(540, 390);
             StartPosition = FormStartPosition.CenterScreen;
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -78,7 +78,7 @@ namespace ContasAPagar
 
             Label lblSub = new Label
             {
-                Text = "Instalador oficial para o computador (Versão " + StorageService.AppVersion + ")",
+                Text = "Instalador oficial para o computador (Versão " + AppInfo.Version + ")",
                 ForeColor = Color.FromArgb(203, 213, 225),
                 Font = new Font("Segoe UI", 9.5F),
                 AutoSize = true,
@@ -231,44 +231,8 @@ namespace ContasAPagar
                     }
                     catch { }
 
-                    // Remover atributo ReadOnly caso exista
-                    if (File.Exists(targetExe))
-                    {
-                        try { File.SetAttributes(targetExe, FileAttributes.Normal); } catch { }
-                    }
-
-                    // Cópia resiliente com fallback de renomeação caso o Windows mantenha o arquivo em uso
-                    bool copied = false;
-                    for (int attempt = 0; attempt < 3 && !copied; attempt++)
-                    {
-                        try
-                        {
-                            File.Copy(currentExe, targetExe, true);
-                            copied = true;
-                        }
-                        catch (Exception)
-                        {
-                            if (attempt < 2)
-                            {
-                                try
-                                {
-                                    string tempOld = targetExe + ".old." + Guid.NewGuid().ToString("N");
-                                    File.Move(targetExe, tempOld);
-                                    File.Copy(currentExe, targetExe, true);
-                                    copied = true;
-                                    try { File.Delete(tempOld); } catch { }
-                                }
-                                catch
-                                {
-                                    System.Threading.Thread.Sleep(500);
-                                }
-                            }
-                            else
-                            {
-                                throw;
-                            }
-                        }
-                    }
+                    // Uma falha no meio da troca mantém a versão instalada anteriormente
+                    ExecutableSwap.Replace(currentExe, targetExe);
                 }
 
                 // Clear Mark-of-the-Web (Zone.Identifier) on the installed exe so Windows never prompts again
@@ -279,7 +243,6 @@ namespace ContasAPagar
                 }
                 catch { }
 
-                // Save an .ico file in installDir for shortcut icon if needed
                 if (chkDesktopShortcut.Checked)
                 {
                     lblStatus.Text = "Criando atalho na Área de Trabalho...";
